@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Di2 Noise Tuner</title>
+
+  <!-- PWA: iOS -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Di2 Tuner">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="theme-color" content="#0b0f14">
+
+  <!-- PWA: Manifest -->
+  <link rel="manifest" href="manifest.webmanifest">
+
+  <style>
+    :root{--bg:#0b0f14;--card:#121823;--text:#e8eef8;--muted:#9fb0c7;--ok:#19c37d;--warn:#f7b500;--bad:#ef4444}
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Inter,Arial;background:radial-gradient(1200px 800px at 20% -10%,#172233 0%,#0b0f14 60%);color:var(--text);}
+    header{padding:20px 16px 8px; text-align:center}
+    h1{margin:0;font-size:24px;font-weight:800}
+    p{margin:6px 0 0;color:var(--muted)}
+    .wrap{max-width:860px;margin:20px auto;padding:0 16px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.04),rgba(255,255,255,0.02));border:1px solid rgba(255,255,255,0.06);box-shadow:0 10px 30px rgba(0,0,0,0.25);backdrop-filter: blur(8px); border-radius:22px; padding:16px;}
+    button{appearance:none;border:0;border-radius:14px;padding:12px 16px;font-weight:700;cursor:pointer}
+    .primary{background:linear-gradient(135deg,#2563eb,#22c55e);color:white}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    @media(max-width:800px){.row{grid-template-columns:1fr}}
+    .meter{height:22px;border-radius:999px;background:#0d1320;border:1px solid rgba(255,255,255,0.08);overflow:hidden}
+    .bar{height:100%;width:0%;background:linear-gradient(90deg,var(--ok),var(--warn),var(--bad));transition:width .15s linear}
+    .kpi{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:12px}
+    .tile{background:var(--card);border:1px solid rgba(255,255,255,0.06);border-radius:16px;padding:12px}
+    .tile h3{margin:0 0 6px;font-size:14px;color:var(--muted);font-weight:600}
+    .tile .val{font-size:20px;font-weight:800}
+    canvas{width:100%;height:220px;background:#0a0e17;border-radius:16px;border:1px solid rgba(255,255,255,0.06)}
+    .hint{font-size:14px;color:var(--muted)}
+    .badge{display:inline-block;padding:4px 8px;border-radius:999px;font-weight:700}
+    .good{background:rgba(25,195,125,.15);color:var(--ok);border:1px solid rgba(25,195,125,.35)}
+    .mid{background:rgba(247,181,0,.12);color:var(--warn);border:1px solid rgba(247,181,0,.35)}
+    .bad{background:rgba(239,68,68,.12);color:var(--bad);border:1px solid rgba(239,68,68,.35)}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Di2 Noise Tuner</h1>
+    <p>Usa il microfono per misurare il "rattle" della catena e trovare la regolazione più silenziosa. Installami su iPhone: Condividi → Aggiungi alla schermata Home.</p>
+  </header>
+  <div class="wrap">
+    <div class="card" id="controls">
+      <div class="row">
+        <div>
+          <button id="start" class="primary">🎤 Avvia microfono</button>
+          <div style="height:8px"></div>
+          <label>
+            Filtro banda (Hz):
+            <input id="lowCut" type="number" value="800" style="width:90px">–
+            <input id="highCut" type="number" value="6000" style="width:90px">
+          </label>
+          <div style="height:8px"></div>
+          <label>
+            Soglia "silenzioso": <input id="quietRef" type="number" value="0.35" step="0.01" style="width:90px">
+          </label>
+          <p class="hint">Suggerito: posiziona il telefono vicino al deragliatore posteriore. Pedala a vuoto sul cavalletto. Punta a minimizzare il punteggio.</p>
+        </div>
+        <div>
+          <div class="meter"><div class="bar" id="bar"></div></div>
+          <div class="kpi">
+            <div class="tile"><h3>Rattle Score</h3><div class="val" id="score">—</div></div>
+            <div class="tile"><h3>Spettro P95</h3><div class="val" id="rolloff">— Hz</div></div>
+            <div class="tile"><h3>Flatness</h3><div class="val" id="flat">—</div></div>
+          </div>
+          <div style="height:8px"></div>
+          <span id="badge" class="badge">In attesa…</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="height:16px"></div>
+
+    <div class="card">
+      <canvas id="scope"></canvas>
+      <p class="hint">Grafico: energia banda 0.8–6 kHz (più alto = più rumore di catena / tocchi su denti o pulegge).</p>
+    </div>
+
+    <div style="height:16px"></div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px">Procedura consigliata (Di2)</h2>
+      <ol>
+        <li>Metti la bici su cavalletto. Seleziona <b>corona piccola</b> e un pignone centrale (es. 5°).</li>
+        <li>Clicca <b>Avvia microfono</b> e pedala a cadenza costante. Mira a un <b>Rattle Score</b> più basso possibile.</li>
+        <li>Entra in <b>Micro-Adjust</b> Di2 (vedi manuale modello): premi il pulsante della junction e usa i comandi per trim ±.</li>
+        <li>Fai piccoli step (1–2 click) e osserva il punteggio: se <b>diminuisce</b>, continua nella stessa direzione; se <b>aumenta</b>, inverti.</li>
+        <li>Ripeti su un pignone più grande e più piccolo per confermare. Regola i finecorsa solo se necessario.</li>
+      </ol>
+      <p class="hint">Nota: questa PWA <b>non controlla</b> il Di2. Fornisce un feedback oggettivo dal suono.</p>
+    </div>
+  </div>
+
+  <script>
+    // Register service worker (for install/offline)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(console.error);
+      });
+    }
+
+    const startBtn = document.getElementById('start');
+    const bar = document.getElementById('bar');
+    const scoreEl = document.getElementById('score');
+    const rolloffEl = document.getElementById('rolloff');
+    const flatEl = document.getElementById('flat');
+    const badge = document.getElementById('badge');
+    const lowCutEl = document.getElementById('lowCut');
+    const highCutEl = document.getElementById('highCut');
+    const quietRefEl = document.getElementById('quietRef');
+    const scope = document.getElementById('scope');
+    const ctx = scope.getContext('2d');
+
+    let audioContext, analyser, dataArray, source;
+
+    function spectralFlatness(mags){
+      let g=0,a=0, n=mags.length;
+      for (let i=0;i<n;i++){
+        const v = Math.max(mags[i], 1e-12);
+        g += Math.log(v);
+        a += v;
+      }
+      g = Math.exp(g/n); a = a/n; return g/(a+1e-12);
+    }
+
+    function drawScope(history){
+      const w = scope.width = scope.clientWidth * devicePixelRatio;
+      const h = scope.height = scope.clientHeight * devicePixelRatio;
+      ctx.clearRect(0,0,w,h);
+      ctx.lineWidth = 2 * devicePixelRatio;
+      ctx.beginPath();
+      history.forEach((v,i)=>{
+        const x = i/(history.length-1)*w;
+        const y = h - v*h;
+        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      });
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.stroke();
+    }
+
+    async function start(){
+      startBtn.disabled = true; startBtn.textContent = '🎤 Microfono attivo';
+      try{
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        audioContext = new AudioCtx();
+        const stream = await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:false, echoCancellation:false, autoGainControl:false}});
+        source = audioContext.createMediaStreamSource(stream);
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 4096;
+        const bufferLength = analyser.frequencyBinCount;
+        dataArray = new Float32Array(bufferLength);
+
+        const lowCutHz = ()=>Math.max(0, parseFloat(lowCutEl.value)||800);
+        const highCutHz = ()=>Math.max(lowCutHz()+100, parseFloat(highCutEl.value)||6000);
+
+        source.connect(analyser);
+        const sampleRate = audioContext.sampleRate;
+        const binHz = sampleRate / analyser.fftSize;
+
+        const history = new Array(200).fill(0);
+
+        function loop(){
+          analyser.getFloatFrequencyData(dataArray);
+          const mags = Array.from(dataArray, v=>Math.pow(10, v/20));
+          const lowBin = Math.floor(lowCutHz()/binHz);
+          const highBin = Math.min(mags.length-1, Math.ceil(highCutHz()/binHz));
+          const band = mags.slice(lowBin, highBin);
+          const flat = spectralFlatness(band);
+          const energy = band.reduce((s,v)=>s+v,0)/band.length;
+          let cum=0, total=band.reduce((s,v)=>s+v,0);
+          let rollIdx = 0; const target = total*0.95;
+          for(let i=0;i<band.length;i++){ cum+=band[i]; if(cum>=target){ rollIdx=i; break; } }
+          const rollHz = (lowBin + rollIdx) * binHz;
+
+          const scoreRaw = 0.7*flat + 0.3*Math.tanh((rollHz-2500)/2500);
+          const score = Math.min(1, Math.max(0, scoreRaw));
+
+          bar.style.width = (score*100).toFixed(0)+"%";
+          scoreEl.textContent = score.toFixed(2);
+          rolloffEl.textContent = Math.round(rollHz)+" Hz";
+          flatEl.textContent = flat.toFixed(2);
+          const quietRef = parseFloat(quietRefEl.value)||0.35;
+          badge.textContent = score < quietRef ? 'Silenzioso' : (score < quietRef*1.4 ? 'OK ma migliorabile' : 'Rumoroso');
+          badge.className = 'badge ' + (score < quietRef ? 'good' : (score < quietRef*1.4 ? 'mid' : 'bad'));
+
+          history.push(Math.max(0, Math.min(1, energy*6))); if(history.length>200) history.shift();
+          drawScope(history);
+
+          requestAnimationFrame(loop);
+        }
+        loop();
+      }catch(e){
+        alert('Errore microfono: ' + e.message);
+      }
+    }
+
+    startBtn.addEventListener('click', ()=>start());
+  </script>
+</body>
+</html>
